@@ -1,0 +1,41 @@
+#!/bin/bash
+# 漫画下载器 App 启动器：后台起服务并打开页面，无终端窗口。
+# 已在运行则只打开页面。页面全部关闭后服务会自动退出（见 server.js 心跳）。
+# App 与项目同目录时按相对路径定位（仓库可放任意位置）；App 被单独拖走则回退到默认项目路径。
+APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+DIR="$(dirname "$APP_DIR")"
+[ -f "$DIR/server.js" ] || DIR="/Users/bu/manga-downloader"
+URL="http://localhost:8765"
+alert() { /usr/bin/osascript -e "display alert \"$1\"" >/dev/null 2>&1; }
+
+if curl -s --max-time 1 "$URL/" >/dev/null 2>&1; then
+  open "$URL"
+  exit 0
+fi
+
+NODE=""
+for c in "$(command -v node)" /opt/homebrew/bin/node /usr/local/bin/node "$(ls "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | tail -1)"; do
+  if [ -n "$c" ] && [ -x "$c" ]; then NODE="$c"; break; fi
+done
+if [ -z "$NODE" ]; then
+  alert "未找到 Node.js，无法启动漫画下载器。请先安装 Node.js 后重试。"
+  exit 1
+fi
+if [ ! -f "$DIR/server.js" ]; then
+  alert "找不到服务文件：$DIR/server.js（项目文件夹可能被移动过，需要重新生成 App）"
+  exit 1
+fi
+
+cd "$DIR" || exit 1
+nohup "$NODE" server.js >> server.log 2>&1 &
+for i in $(seq 1 20); do
+  curl -s --max-time 1 "$URL/" >/dev/null 2>&1 && break
+  sleep 0.5
+done
+
+if curl -s --max-time 1 "$URL/" >/dev/null 2>&1; then
+  open "$URL"
+  exit 0
+fi
+alert "启动失败，请查看日志：$DIR/server.log"
+exit 1

@@ -1,0 +1,7 @@
+history.json
+server.log
+*.part
+.DS_Store
+downloads/
+cancel-test/
+vibe_images/

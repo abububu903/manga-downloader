@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>漫画下载器</title>
+<link rel="icon" type="image/png" href="/assets/icon.png">
+<style>
+  :root{
+    --bg:#ffffff; --surface:#fffdf7; --ink:#1c1814; --sub:#8a8378;
+    --accent:#f7b32b; --accent-dk:#e89f0e; --accent-soft:#fdf3d6;
+    --green:#1e9e5a; --blue:#2456e0; --danger:#d43a2a;
+    --shadow-sm:3px 3px 0 var(--ink); --r:8px; --r-sm:6px;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{-webkit-text-size-adjust:100%}
+  body{font-family:var(--sans);color:var(--ink);background:var(--bg);line-height:1.5;min-height:100vh;display:flex;flex-direction:column}
+  ::selection{background:var(--accent);color:var(--ink)}
+  button{font-family:inherit;cursor:pointer;user-select:none}
+  input{font-family:inherit}
+  :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+
+  /* ---------- header ---------- */
+  header{position:sticky;top:0;z-index:50;background:#fff;border-bottom:2px solid var(--ink)}
+  .head-in{max-width:1080px;margin:0 auto;padding:12px 22px;display:flex;align-items:center;gap:14px}
+  .logo{width:40px;height:40px;background:var(--ink);color:#fff;border-radius:var(--r);
+    display:grid;place-items:center;font-weight:900;font-size:22px;position:relative;flex:none}
+  .logo::after{content:"";position:absolute;right:-3px;bottom:-3px;width:13px;height:13px;
+    background:var(--accent);border:2px solid var(--ink);border-radius:50%}
+  .brand h1{font-size:19px;font-weight:900;letter-spacing:1px;line-height:1.15}
+  .brand p{font-size:11.5px;color:var(--sub);letter-spacing:.5px}
+  .head-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+
+  /* ---------- buttons ---------- */
+  .btn{border:2px solid var(--ink);background:#fff;color:var(--ink);border-radius:999px;
+    padding:8px 15px;font-weight:700;font-size:14px;box-shadow:var(--shadow-sm);
+    display:inline-flex;align-items:center;gap:7px;transition:transform .08s,box-shadow .08s;white-space:nowrap}
+  .btn:hover{transform:translate(-1px,-1px);box-shadow:4px 4px 0 var(--ink)}
+  .btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+  .btn:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:var(--shadow-sm)}
+  .btn svg{width:15px;height:15px;flex:none}
+  .btn-accent{background:var(--accent)}
+  .btn-accent:hover{background:var(--accent-dk)}
+  .btn-sm{padding:5px 11px;font-size:12.5px;box-shadow:2px 2px 0 var(--ink)}
+  .btn-sm:hover{box-shadow:3px 3px 0 var(--ink)}
+
+  /* ---------- hero ---------- */
+  .hero{position:relative;padding:52px 22px 44px;text-align:center;overflow:hidden;border-bottom:1px solid #eee;
+    display:flex;flex-direction:column;justify-content:center;min-height:320px;
+    background:url('/assets/hero-bg.jpg') center/cover no-repeat var(--surface)}
+  .hero > *{position:relative;z-index:1}
+  .field{width:100%;max-width:860px;margin:0 auto;display:flex;align-items:center;gap:8px;
+    background:#fff;border:2.5px solid var(--ink);border-radius:999px;padding:5px 5px 5px 22px;box-shadow:4px 4px 0 var(--ink)}
+  .field input{flex:1;min-width:0;border:none;outline:none;background:none;font-size:15px;color:var(--ink)}
+  .field input::placeholder{color:#b9b0a0}
+  #parseBtn{border-radius:999px;padding:10px 22px;font-size:14.5px;flex:none}
+  .hint{font-size:13px;color:var(--sub);margin-top:14px}
+  .alert{width:100%;margin:14px auto 0;max-width:860px;border:2px solid var(--accent-dk);background:var(--accent-soft);
+    border-radius:var(--r-sm);padding:10px 14px;font-size:13px;font-weight:600;color:#8a5a00;display:none}
+  .alert.show{display:block}
+  .alert.err{border-color:var(--danger);background:#fbe6e2;color:#a02414}
+
+  /* ---------- waiting ---------- */
+  .waiting{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:40px 22px 64px}
+  .waiting img{width:170px;height:auto}
+  .waiting p{font-size:14px;font-weight:700;color:var(--ink)}
+
+  /* ---------- results ---------- */
+  main{width:100%;max-width:904px;margin:0 auto;padding:26px 22px 44px;display:none}
+  main.show{display:block;flex:1}
+  .book-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  .cover{width:56px;height:74px;flex:none;border:2px solid var(--ink);border-radius:var(--r-sm);object-fit:cover;background:var(--surface)}
+  .cover-ph{width:56px;height:74px;flex:none;border:2px solid var(--ink);border-radius:var(--r-sm);background:var(--surface);
+    display:grid;place-items:center;font-weight:900;font-size:20px;color:var(--sub)}
+  .book-meta{min-width:0}
+  .book-meta h2{font-size:18px;font-weight:900;line-height:1.25;word-break:break-all}
+  .book-meta .n{font-size:12px;color:var(--sub);font-weight:600;margin-top:2px}
+  .sel-bar{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .sel-bar .count{font-size:13px;font-weight:800;font-family:var(--mono);margin-right:2px}
+  .sel-bar .count b{color:var(--accent-dk);font-size:15px}
+  #startBtn{padding:9px 26px;font-size:15px}
+
+  .chap-list{margin-top:18px}
+  .chap{display:flex;align-items:center;gap:13px;padding:15px 2px;border-bottom:1px solid #efeadf;cursor:pointer;transition:background .1s;user-select:none}
+  .chap:hover{background:#fffdf7}
+  .chap input{position:absolute;opacity:0;width:0;height:0}
+  .box{width:21px;height:21px;flex:none;border:2px solid var(--ink);border-radius:var(--r-sm);background:#fff;display:grid;place-items:center;transition:background .1s}
+  .box svg{width:13px;height:13px;stroke:var(--ink);stroke-width:3.5;fill:none;opacity:0}
+  .chap.on .box{background:var(--accent)}
+  .chap.on .box svg{opacity:1}
+  .c-main{flex:1;min-width:0}
+  .c-title{display:flex;gap:9px;align-items:baseline;min-width:0}
+  .c-title .idx{font-family:var(--mono);font-size:12px;color:var(--sub);flex:none}
+  .c-title .name{font-size:14px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* 行内勾选框可聚焦：checkbox 已隐藏，焦点环画在方框上 */
+  .chap input:focus-visible ~ .box{outline:3px solid var(--accent);outline-offset:2px}
+  .c-sub{font-family:var(--mono);font-size:11.5px;color:var(--sub);margin-top:3px}
+  .c-bar{height:3px;background:#f0ece2;border-radius:2px;margin-top:9px;overflow:hidden;display:none}
+  .chap.active .c-bar{display:block}
+  .c-bar i{display:block;height:100%;width:0;background:var(--accent);border-radius:2px;transition:width .25s}
+  .c-right{flex:none;display:flex;align-items:center;min-width:52px;justify-content:flex-end}
+  .c-cancel{background:none;border:none;color:var(--danger);font-weight:800;font-size:13px;display:inline-flex;align-items:center;gap:4px;padding:4px 2px}
+  .c-cancel:hover{text-decoration:underline}
+  .c-cancel:disabled{opacity:.45;text-decoration:none}
+  .c-cancel svg{width:13px;height:13px}
+  .chap:has(input:disabled){cursor:default}
+  .chap:has(input:disabled):hover{background:none}
+  .chap input:disabled ~ .box{opacity:.45}
+  .st{font-size:12.5px;font-weight:800}
+  .st.done{color:var(--green)} .st.skip{color:var(--sub)} .st.err{color:var(--danger)} .st.part{color:var(--accent-dk)}
+
+  /* ---------- modal ---------- */
+  .mask{position:fixed;inset:0;background:rgba(28,24,20,.45);display:none;place-items:center;z-index:90;padding:20px}
+  .mask.show{display:grid;animation:fade .15s ease-out}
+  @keyframes fade{from{opacity:0}}
+  .modal{width:min(560px,100%);max-height:86vh;overflow-y:auto;background:var(--surface);
+    border:2px solid var(--ink);border-radius:var(--r);box-shadow:5px 5px 0 var(--ink);animation:rise .18s ease-out}
+  @keyframes rise{from{transform:translateY(14px);opacity:0}}
+  .modal-h{display:flex;align-items:center;gap:10px;padding:13px 18px;border-bottom:2px solid var(--ink);
+    background:var(--accent-soft);position:sticky;top:0;z-index:1}
+  .modal-h h2{font-size:16px;font-weight:900}
+  .modal-h .sub{margin-left:auto;font-size:12px;color:var(--sub);font-weight:600}
+  .modal-x{margin-left:auto;width:28px;height:28px;flex:none;border:2px solid var(--ink);border-radius:50%;
+    background:#fff;font-size:15px;font-weight:900;display:grid;place-items:center;box-shadow:2px 2px 0 var(--ink)}
+  .modal-h .sub ~ .modal-x{margin-left:8px}
+  .modal-x:hover{background:var(--danger);color:#fff;border-color:var(--danger)}
+  .modal-b{padding:18px}
+
+  /* ---------- settings ---------- */
+  .set-row{margin-bottom:16px}
+  .set-row:last-child{margin-bottom:0}
+  .set-label{font-size:12.5px;font-weight:800;letter-spacing:.5px;margin-bottom:8px}
+  .fmt-row{display:flex;gap:10px;flex-wrap:wrap}
+  .fmt{position:relative}
+  .fmt input{position:absolute;opacity:0;width:0;height:0}
+  .fmt label{display:flex;align-items:center;gap:8px;border:2px solid var(--ink);border-radius:var(--r);padding:9px 14px;font-weight:700;font-size:13.5px;background:#fff;cursor:pointer;box-shadow:2px 2px 0 var(--ink)}
+  .fmt label svg{width:16px;height:16px}
+  .fmt input:checked + label{background:var(--accent)}
+  .fmt input:focus-visible + label{outline:3px solid var(--accent);outline-offset:2px}
+  .fmt .tag{font-size:10px;font-weight:700;opacity:.7}
+  .speed{display:grid;grid-template-columns:1fr auto;gap:18px;align-items:center}
+  .slider-wrap{display:flex;align-items:center;gap:11px}
+  input[type=range]{-webkit-appearance:none;appearance:none;flex:1;height:6px;border:2px solid var(--ink);border-radius:6px;background:#fff;cursor:pointer}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:var(--accent);border:2px solid var(--ink);cursor:pointer}
+  .slider-val{font-family:var(--mono);font-size:12px;font-weight:700;width:62px;text-align:right;flex:none}
+  .stepper{display:flex;align-items:center;border:2px solid var(--ink);border-radius:999px;overflow:hidden;background:#fff}
+  .stepper button{width:32px;height:32px;border:none;background:var(--accent-soft);font-size:18px;font-weight:900;display:grid;place-items:center}
+  .stepper button:hover{background:var(--accent)}
+  .stepper .v{width:40px;text-align:center;font-family:var(--mono);font-weight:800;font-size:15px;border-left:2px solid var(--ink);border-right:2px solid var(--ink);height:32px;line-height:32px}
+  .speed-cap{font-size:11px;color:var(--sub);margin-top:6px}
+  .dir-field{display:flex;gap:10px}
+  .dir-field input{flex:1;min-width:0;border:2px solid var(--ink);border-radius:999px;padding:10px 18px;font-size:13.5px;background:#fff}
+
+  /* ---------- history ---------- */
+  .hist{display:flex;flex-direction:column;max-height:60vh;overflow-y:auto}
+  .hist::-webkit-scrollbar{width:12px}
+  .hist::-webkit-scrollbar-track{background:var(--surface)}
+  .hist::-webkit-scrollbar-thumb{background:var(--ink);border:3px solid var(--surface);border-radius:6px}
+  .hist-item{padding:13px 18px;border-bottom:1px solid #eee5d2}
+  .hist-item:last-child{border-bottom:none}
+  .hist-top{display:flex;align-items:center;gap:10px}
+  .hist-top .bk{font-weight:800;font-size:14px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .hist-meta{font-size:11.5px;color:var(--sub);font-weight:600;margin-top:5px;font-family:var(--mono)}
+  .h-del{flex:none;background:none;border:none;color:var(--sub);padding:5px;border-radius:var(--r-sm);display:inline-flex;cursor:pointer}
+  .h-del:hover{color:var(--danger);background:#f6ece0}
+  .h-open{flex:none}
+  #histClear.armed{background:var(--danger);color:#fff;border-color:var(--danger)}
+  .st-ok{color:var(--green)} .st-fail{color:var(--danger)} .st-cancel{color:var(--accent-dk)}
+  .hist-empty{padding:24px;text-align:center;font-size:13px;color:var(--sub)}
+
+  /* ---------- footer ---------- */
+  .foot{background:var(--accent);border-top:2px solid var(--ink);padding:14px 22px;font-size:12.5px;line-height:1.7;color:var(--ink);text-align:center}
+  .foot code{font-family:var(--mono);background:rgba(255,255,255,.55);padding:1px 6px;border-radius:3px;font-size:11.5px}
+
+  /* ---------- toast ---------- */
+  .toasts{position:fixed;top:18px;right:18px;z-index:100;display:flex;flex-direction:column;gap:10px;max-width:340px}
+  .toast{border:2px solid var(--ink);border-radius:var(--r);background:var(--surface);box-shadow:var(--shadow-sm);
+    padding:12px 15px;font-size:13.5px;font-weight:700;display:flex;gap:9px;align-items:flex-start;animation:pop .2s}
+  .toast svg{width:18px;height:18px;flex:none;margin-top:1px}
+  .toast.ok{border-left:6px solid var(--green)} .toast.err{border-left:6px solid var(--danger)} .toast.info{border-left:6px solid var(--accent)}
+  @keyframes pop{from{transform:translateX(20px);opacity:0}to{transform:none;opacity:1}}
+
+  .spin{width:15px;height:15px;border:2.5px solid rgba(28,24,20,.25);border-top-color:var(--ink);border-radius:50%;animation:rot .7s linear infinite}
+  @keyframes rot{to{transform:rotate(360deg)}}
+
+  @media (prefers-reduced-motion:reduce){
+    .toast,.spin,.c-bar i,.modal,.mask.show{animation:none}
+    .btn,.chap{transition:none}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="head-in">
+    <div class="logo">漫</div>
+    <div class="brand">
+      <h1>漫画下载器</h1>
+      <p>贴链接 · 选章节 · 离线看</p>
+    </div>
+    <div class="head-right">
+      <button class="btn btn-sm" id="cfgBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        下载配置
+      </button>
+      <button class="btn btn-sm" id="histBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 3"/></svg>
+        历史
+      </button>
+    </div>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="field">
+    <input id="url" type="url" placeholder="粘贴漫画链接，章节页或目录页都行" autocomplete="off" spellcheck="false">
+    <button class="btn btn-accent" id="parseBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+      解析
+    </button>
+  </div>
+  <p class="hint">单话链接只下这一话；目录链接会列出全部章节供勾选</p>
+  <div class="alert" id="parseAlert"></div>
+</section>
+
+<section class="waiting" id="waiting">
+  <img src="/assets/waiting.png" alt="">
+  <p>等待识别中</p>
+</section>
+
+<main id="results">
+  <div class="book-row">
+    <img class="cover" id="cover" alt="封面" style="display:none">
+    <div class="cover-ph" id="coverPh">漫</div>
+    <div class="book-meta">
+      <h2 id="bookTitle">—</h2>
+      <div class="n" id="bookCount"></div>
+    </div>
+    <div class="sel-bar">
+      <span class="count">已选 <b id="selCount">0</b> 章</span>
+      <button class="btn btn-sm" id="selAll">全选</button>
+      <button class="btn btn-sm" id="selNone">清空</button>
+      <button class="btn btn-sm" id="selInv">反选</button>
+      <button class="btn btn-accent" id="startBtn" disabled>下载</button>
+    </div>
+  </div>
+  <div class="chap-list" id="chapList" aria-live="polite"></div>
+</main>
+
+<footer class="foot">漫画站打不开、提示 <code>fetch failed</code>？多半不是工具坏了，是 DNS 被污染了。把系统 DNS 换成 <code>1.1.1.1</code> 或 <code>8.8.8.8</code> 再试一次，一般就好了。</footer>
+
+<div class="mask" id="cfgMask">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="cfgTitle">
+    <div class="modal-h"><h2 id="cfgTitle">下载配置</h2><button class="modal-x" data-close aria-label="关闭">×</button></div>
+    <div class="modal-b">
+      <div class="set-row">
+        <div class="set-label">保存位置</div>
+        <div class="dir-field">
+          <input id="outDir" type="text" spellcheck="false" placeholder="下载保存到的文件夹">
+          <button class="btn" id="pickBtn">选择</button>
+          <button class="btn" id="openOut">打开目录</button>
+        </div>
+      </div>
+      <div class="set-row">
+        <div class="set-label">输出格式（可多选）</div>
+        <div class="fmt-row">
+          <span class="fmt"><input type="checkbox" id="fmtCbz"><label for="fmtCbz">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>
+            CBZ <span class="tag">手机漫画App</span></label></span>
+          <span class="fmt"><input type="checkbox" id="fmtImg" checked><label for="fmtImg">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+            保留散图</label></span>
+        </div>
+      </div>
+      <div class="set-row">
+        <div class="set-label">下载速度</div>
+        <div class="speed">
+          <div>
+            <div class="slider-wrap">
+              <input type="range" id="delay" min="0" max="2000" step="100" value="800">
+              <span class="slider-val" id="delayVal">800ms</span>
+            </div>
+            <div class="speed-cap">每张图间隔，越大越不容易被站点封 IP</div>
+          </div>
+          <div>
+            <div class="stepper">
+              <button id="concDown" aria-label="减少并发">−</button>
+              <span class="v" id="concVal">2</span>
+              <button id="concUp" aria-label="增加并发">+</button>
+            </div>
+            <div class="speed-cap">同时下载几张</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="histMask">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="histTitle">
+    <div class="modal-h"><h2 id="histTitle">历史记录</h2><span class="sub" id="histSub"></span><button class="btn btn-sm" id="histClear">清空</button><button class="modal-x" data-close aria-label="关闭">×</button></div>
+    <div class="hist" id="hist"><div class="hist-empty">暂无记录</div></div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const state = { chapters: [], selected: new Set(), rows: [], book: '', jobId: null, es: null, running: false };
+
+const ICON = {
+  ok:'<svg viewBox="0 0 24 24" fill="none" stroke="#1e9e5a" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>',
+  err:'<svg viewBox="0 0 24 24" fill="none" stroke="#d43a2a" stroke-width="2.5"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>',
+  info:'<svg viewBox="0 0 24 24" fill="none" stroke="#e89f0e" stroke-width="2.5"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>'
+};
+function toast(msg, kind='info'){
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind;
+  el.innerHTML = ICON[kind] + '<span></span>';
+  el.querySelector('span').textContent = msg;
+  const box=$('#toasts');
+  while(box.children.length>=4) box.firstChild.remove();
+  box.appendChild(el);
+  setTimeout(()=>{ el.style.opacity='0'; el.style.transition='opacity .3s'; setTimeout(()=>el.remove(),300); }, 4200);
+}
+async function api(path, body){
+  let res;
+  try{
+    res = await fetch(path, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : undefined);
+  }catch(e){
+    throw new Error(location.protocol==='file:'
+      ? '本页需通过服务器打开：先运行 node server.js，再访问 http://localhost:8765（不要直接双击 html 文件）'
+      : '无法连接下载服务：请确认 server.js 正在运行，并通过 http://localhost:8765 打开本页');
+  }
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error || ('请求失败 '+res.status));
+  return data;
+}
+
+/* ---------- 设置持久化 ---------- */
+function loadSettings(){
+  try{
+    const s = JSON.parse(localStorage.getItem('manga-settings')||'{}');
+    if(s.outDir) $('#outDir').value = s.outDir;
+    $('#fmtCbz').checked = !!s.cbz;
+    $('#fmtImg').checked = s.images !== false;
+    if(s.delay!=null) $('#delay').value = s.delay;
+    if(s.conc) $('#concVal').textContent = s.conc;
+  }catch{}
+  $('#delayVal').textContent = $('#delay').value + 'ms';
+}
+function saveSettings(){
+  localStorage.setItem('manga-settings', JSON.stringify({
+    outDir: $('#outDir').value, cbz: $('#fmtCbz').checked,
+    images: $('#fmtImg').checked, delay: +$('#delay').value, conc: +$('#concVal').textContent
+  }));
+}
+
+/* ---------- 解析 ---------- */
+async function parse(){
+  const url = $('#url').value.trim();
+  const alert = $('#parseAlert');
+  alert.className='alert'; alert.textContent='';
+  if(!url){ alert.textContent='请先粘贴一个漫画链接'; alert.className='alert show'; return; }
+  const btn = $('#parseBtn');
+  btn.disabled=true; btn.innerHTML='<span class="spin"></span> 解析中';
+  try{
+    const data = await api('/api/parse', {url});
+    if(!data.chapters || !data.chapters.length) throw new Error('这个页面没有解析到章节，可能是站点改版或需要登录');
+    state.chapters = data.chapters;
+    state.book = data.book;
+    state.selected = new Set(data.chapters.map((_,i)=>i));
+    renderChapters();
+    $('#results').classList.add('show');
+    $('#waiting').style.display='none';
+    $('#bookTitle').textContent = data.book;
+    $('#bookCount').textContent = (data.type==='chapter'?'单话':'共 '+data.chapters.length+' 章') + ' · 已默认全选';
+    if(data.cover){
+      const img=$('#cover'); img.src='/api/cover?url='+encodeURIComponent(data.cover);
+      img.style.display=''; $('#coverPh').style.display='none';
+      img.onerror=()=>{ img.style.display='none'; $('#coverPh').style.display=''; };
+    } else { $('#cover').style.display='none'; $('#coverPh').style.display=''; }
+    updateSel();
+    toast('解析成功，共 '+data.chapters.length+' 章','ok');
+  }catch(e){
+    alert.textContent = e.message; alert.className='alert show err';
+  }finally{
+    btn.disabled=false;
+    btn.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg> 解析';
+  }
+}
+function renderChapters(){
+  const list = $('#chapList');
+  list.innerHTML='';
+  state.rows = [];
+  state.chapters.forEach((c,i)=>{
+    const row=document.createElement('label');
+    row.className='chap'+(state.selected.has(i)?' on':'');
+    row.innerHTML='<input type="checkbox" '+(state.selected.has(i)?'checked':'')+'>'
+      +'<span class="box"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>'
+      +'<span class="c-main"><span class="c-title"><span class="idx"></span><span class="name"></span></span>'
+      +'<span class="c-sub">'+(c.images?c.images+'P':'')+'</span><span class="c-bar"><i></i></span></span>'
+      +'<span class="c-right"></span>';
+    row.querySelector('.idx').textContent=String(i+1).padStart(3,'0')+' -';
+    row.querySelector('.name').textContent=c.title;
+    row.querySelector('.name').title=c.title;
+    row.querySelector('input').addEventListener('change',ev=>{
+      ev.target.checked ? state.selected.add(i) : state.selected.delete(i);
+      row.classList.toggle('on',ev.target.checked);
+      updateSel();
+    });
+    list.appendChild(row);
+    state.rows.push(row);
+  });
+}
+function updateSel(){
+  $('#selCount').textContent = state.selected.size;
+  $('#startBtn').disabled = state.running || state.selected.size===0;
+  if(!state.running) $('#startBtn').textContent='下载';
+}
+
+/* ---------- 行内进度 ---------- */
+function rowParts(i){
+  const el=state.rows[i];
+  if(!el) return null;
+  return { el, sub:el.querySelector('.c-sub'), bar:el.querySelector('.c-bar i'), right:el.querySelector('.c-right') };
+}
+function setActive(i){
+  state.rows.forEach((el,idx)=>{
+    if(idx!==i && el.classList.contains('active')) clearActive(idx);
+  });
+  const p=rowParts(i);
+  if(!p) return;
+  p.el.classList.add('active');
+  p.sub.textContent='解析中…';
+  p.bar.style.width='0';
+  p.right.innerHTML='<button class="c-cancel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6 6 18M6 6l12 12"/></svg>取消</button>';
+  p.right.querySelector('button').addEventListener('click',ev=>{ ev.stopPropagation(); ev.currentTarget.disabled=true; cancel(); });
+}
+function clearActive(i){
+  const p=rowParts(i);
+  if(!p) return;
+  p.el.classList.remove('active');
+  p.bar.style.width='0';
+  p.right.innerHTML='';
+  const c=state.chapters[i];
+  p.sub.textContent = c && c.images ? c.images+'P' : '';
+}
+function markRow(i, status, error){
+  clearActive(i);
+  const p=rowParts(i);
+  if(!p) return;
+  if(status==='ok'){ p.right.innerHTML='<span class="st done">完成</span>'; }
+  else if(status==='skip'){ p.right.innerHTML='<span class="st skip">跳过</span>'; }
+  else if(status==='partial'){ p.right.innerHTML='<span class="st part">部分失败</span>'; }
+  else { p.right.innerHTML='<span class="st err">失败</span>'; toast('失败：'+(state.chapters[i]?state.chapters[i].title:'')+' '+(error||''),'err'); }
+}
+
+/* ---------- 下载 ---------- */
+async function start(){
+  if(state.running || !state.selected.size) return;
+  saveSettings();
+  const chapters = [...state.selected].sort((a,b)=>a-b).map(i=>state.chapters[i]);
+  const formats = { cbz:$('#fmtCbz').checked, images:$('#fmtImg').checked };
+  if(!formats.cbz && !formats.images){ toast('至少选一种输出格式','err'); return; }
+  const outDir = $('#outDir').value.trim();
+  if(!outDir){ toast('请填写保存位置','err'); return; }
+  const btn=$('#startBtn');
+  btn.disabled=true; btn.innerHTML='<span class="spin"></span> 启动中';
+  try{
+    const {jobId} = await api('/api/download', {
+      chapters, book:state.book, outDir, formats,
+      delay:+$('#delay').value, concurrency:+$('#concVal').textContent
+    });
+    state.jobId=jobId; state.running=true;
+    lockInputs(true);
+    const firstIdx=state.chapters.indexOf(chapters[0]);
+    if(firstIdx>=0) setActive(firstIdx);
+    openStream(jobId);
+  }catch(e){
+    toast(e.message,'err');
+    btn.disabled=false; btn.textContent='下载';
+  }
+}
+function lockInputs(on){
+  ['#url','#parseBtn','#outDir','#pickBtn','#startBtn','#selAll','#selNone','#selInv'].forEach(s=>$(s).disabled=on);
+  document.querySelectorAll('.chap input').forEach(x=>x.disabled=on);
+  $('#startBtn').textContent = on ? '下载中' : '下载';
+  if(!on) updateSel();
+}
+function openStream(jobId){
+  if(state.es) state.es.close();
+  const es=new EventSource('/api/events?jobId='+jobId);
+  state.es=es;
+  es.onmessage=ev=>handleEvent(JSON.parse(ev.data));
+  es.onerror=()=>{
+    if(es.readyState===EventSource.CLOSED){
+      if(state.es===es) state.es=null;
+      state.running=false; state.jobId=null;
+      lockInputs(false);
+      toast('与下载服务断开：任务可能仍在后台进行，稍后可在历史记录查看结果','err');
+      loadHistory();
+    } /* 未关闭时浏览器会自动重连 */
+  };
+}
+function handleEvent(e){
+  switch(e.type){
+    case 'snapshot':
+      if(e.status!=='running'){
+        (e.results||[]).forEach((r,k)=>markRow(k, r.status, r.error));
+        finish(e);
+        break;
+      }
+      if(e.current){
+        const i=e.currentIndex;
+        setActive(i);
+        const p=rowParts(i);
+        if(p){
+          if(e.current.phase==='pack'){ p.sub.textContent='打包中…'; p.bar.style.width='100%'; }
+          else if(e.current.total){ p.sub.textContent=e.current.total+'P ('+(e.current.done||0)+'/'+e.current.total+')'; p.bar.style.width=Math.round((e.current.done||0)/e.current.total*100)+'%'; }
+        }
+      }
+      break;
+    case 'chapter-start':
+      setActive(e.index);
+      break;
+    case 'chapter-images':{
+      const p=rowParts(e.index);
+      if(p) p.sub.textContent=e.total+'P (0/'+e.total+')';
+      break;
+    }
+    case 'progress':{
+      const p=rowParts(e.index);
+      if(p){ p.sub.textContent=e.total+'P ('+e.done+'/'+e.total+')'; p.bar.style.width=Math.round(e.done/e.total*100)+'%'; }
+      break;
+    }
+    case 'packing':{
+      const p=rowParts(e.index);
+      if(p){ p.sub.textContent='打包中…'; p.bar.style.width='100%'; }
+      break;
+    }
+    case 'chapter-done':
+      markRow(e.index, e.status, e.error);
+      if(e.packError) toast('CBZ 打包失败：'+e.packError,'err');
+      break;
+    case 'done':
+      finish(e);
+      break;
+  }
+}
+function finish(e){
+  state.running=false; state.jobId=null;
+  if(state.es){ state.es.close(); state.es=null; }
+  lockInputs(false);
+  const label = e.status==='done'?'完成':e.status==='cancelled'?'已取消':'出错';
+  toast('下载'+label+'：成功 '+e.ok+' 章'+(e.fail?'，失败 '+e.fail+' 章':''), e.status==='done'?'ok':'info');
+  if(e.error) toast('任务出错：'+e.error,'err');
+  loadHistory();
+}
+async function cancel(){
+  if(!state.jobId) return;
+  try{ await api('/api/cancel',{jobId:state.jobId}); }
+  catch(e){ toast(e.message,'err'); }
+}
+
+/* ---------- 历史 ---------- */
+const TRASH_SVG='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1.2 14.8H6.2L5 6"/><path d="M10 11v5"/><path d="M14 11v5"/></svg>';
+async function loadHistory(){
+  try{
+    const {history}=await api('/api/history');
+    const box=$('#hist');
+    $('#histSub').textContent = history.length ? history.length+' 条' : '';
+    $('#histClear').style.display = history.length ? '' : 'none';
+    resetClear();
+    if(!history.length){ box.innerHTML='<div class="hist-empty">暂无记录</div>'; return; }
+    box.innerHTML='';
+    history.forEach(h=>{
+      const el=document.createElement('div');
+      el.className='hist-item';
+      const st = h.status==='done'?'<span class="st-ok">完成</span>':h.status==='cancelled'?'<span class="st-cancel">已取消</span>':'<span class="st-fail">出错</span>';
+      const time=new Date(h.finishedAt).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+      const types=[h.formats?.cbz?'CBZ':null,h.formats?.images?'散图':null].filter(Boolean).join(' · ');
+      el.innerHTML='<div class="hist-top"><span class="bk"></span>'
+        +'<button class="h-del" aria-label="删除记录">'+TRASH_SVG+'</button>'
+        +'<button class="btn btn-sm h-open">打开文件夹</button></div>'
+        +'<div class="hist-meta">'+(types?types+' · ':'')+time+' · '+h.chapterCount+' 章 · 成功 '+h.ok+' · '+st+'</div>';
+      const bk=el.querySelector('.bk');
+      bk.textContent=h.book; bk.title=h.book;
+      el.querySelector('.h-del').addEventListener('click',async()=>{
+        try{ await api('/api/history',{action:'delete',id:h.id}); loadHistory(); }
+        catch(e2){ toast(e2.message,'err'); }
+      });
+      el.querySelector('.h-open').addEventListener('click',()=>reveal(h.outDir));
+      box.appendChild(el);
+    });
+  }catch(e){ /* ignore */ }
+}
+async function reveal(path){
+  try{ await api('/api/reveal',{path}); }
+  catch(e){ toast(e.message,'err'); }
+}
+
+/* ---------- 弹窗 ---------- */
+function closeMasks(){ document.querySelectorAll('.mask.show').forEach(m=>m.classList.remove('show')); }
+$('#cfgBtn').addEventListener('click',()=>$('#cfgMask').classList.add('show'));
+$('#histBtn').addEventListener('click',()=>{ loadHistory(); $('#histMask').classList.add('show'); });
+document.querySelectorAll('.mask').forEach(m=>m.addEventListener('mousedown',e=>{ if(e.target===m) closeMasks(); }));
+document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',closeMasks));
+let clearArmed=false, clearTimer=null;
+function resetClear(){ clearArmed=false; clearTimeout(clearTimer); const b=$('#histClear'); if(b){ b.textContent='清空'; b.classList.remove('armed'); } }
+$('#histClear').addEventListener('click',async()=>{
+  const b=$('#histClear');
+  if(!clearArmed){ clearArmed=true; b.textContent='确认清空'; b.classList.add('armed'); clearTimer=setTimeout(resetClear,3000); return; }
+  try{ await api('/api/history',{action:'clear'}); resetClear(); loadHistory(); toast('历史记录已清空','ok'); }
+  catch(e){ toast(e.message,'err'); }
+});
+
+/* ---------- 事件绑定 ---------- */
+$('#parseBtn').addEventListener('click',parse);
+$('#url').addEventListener('keydown',e=>{ if(e.key==='Enter') parse(); });
+$('#url').addEventListener('paste',()=>{ setTimeout(()=>{ if(!state.running && $('#url').value.trim()) parse(); },150); });
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){ closeMasks(); return; }
+  if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){ e.preventDefault(); start(); }
+});
+$('#selAll').addEventListener('click',()=>setAll(()=>true));
+$('#selNone').addEventListener('click',()=>setAll(()=>false));
+$('#selInv').addEventListener('click',()=>setAll(i=>!state.selected.has(i)));
+function setAll(fn){
+  state.chapters.forEach((_,i)=>{ fn(i) ? state.selected.add(i) : state.selected.delete(i); });
+  renderChapters(); updateSel();
+}
+$('#startBtn').addEventListener('click',start);
+$('#pickBtn').addEventListener('click',async()=>{
+  const btn=$('#pickBtn'); btn.disabled=true;
+  try{ const {path}=await api('/api/pick-folder',{}); if(path){ $('#outDir').value=path; saveSettings(); toast('已选择：'+path,'ok'); } }
+  catch(e){ toast(e.message,'err'); }
+  finally{ btn.disabled=false; }
+});
+$('#openOut').addEventListener('click',()=>{
+  const v=$('#outDir').value.trim();
+  if(!v){ toast('请先填写保存位置','err'); return; }
+  reveal(v);
+});
+$('#delay').addEventListener('input',()=>{ $('#delayVal').textContent=$('#delay').value+'ms'; saveSettings(); });
+$('#concDown').addEventListener('click',()=>{ const v=Math.max(1,+$('#concVal').textContent-1); $('#concVal').textContent=v; saveSettings(); });
+$('#concUp').addEventListener('click',()=>{ const v=Math.min(8,+$('#concVal').textContent+1); $('#concVal').textContent=v; saveSettings(); });
+['#fmtCbz','#fmtImg','#outDir'].forEach(s=>$(s).addEventListener('change',saveSettings));
+
+/* ---------- 在线心跳：标签页全部关闭后服务自动退出 ---------- */
+const SID = (()=>{
+  try{
+    let s=sessionStorage.getItem('manga-sid');
+    if(!s){ s='v'+Date.now().toString(36)+Math.random().toString(36).slice(2,8); sessionStorage.setItem('manga-sid',s); }
+    return s;
+  }catch{ return 'v'+Math.random().toString(36).slice(2,10); }
+})();
+function ping(){ fetch('/api/ping',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid:SID})}).catch(()=>{}); }
+ping(); setInterval(ping,5000);
+window.addEventListener('pagehide',()=>{ navigator.sendBeacon('/api/ping', JSON.stringify({sid:SID,bye:true})); });
+
+/* ---------- 初始化 ---------- */
+(async function init(){
+  loadSettings();
+  try{
+    const d=await api('/api/defaults');
+    if(!$('#outDir').value) $('#outDir').value=d.outDir;
+    if(d.busy) toast('已有下载任务在进行中（本页面刷新后不再显示进度），完成后会写入历史记录','info');
+  }catch{}
+  loadHistory();
+  $('#url').focus();
+})();
+</script>
+</body>
+</html>
