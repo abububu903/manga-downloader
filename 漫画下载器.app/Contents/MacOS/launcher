@@ -21,6 +21,10 @@ if [ -z "$NODE" ]; then
   alert "未找到 Node.js，无法启动漫画下载器。请先安装 Node.js 后重试。"
   exit 1
 fi
+if ! "$NODE" -e 'const v=process.versions.node.split(".").map(Number);process.exit(v[0]>20||(v[0]===20&&v[1]>=3)||(v[0]===18&&v[1]>=17)?0:1)' 2>/dev/null; then
+  alert "Node.js 版本过低（$("$NODE" -v)），需要 18.17 以上（解析 JS 渲染站点还需 22 以上）。请升级后重试。"
+  exit 1
+fi
 if [ ! -f "$DIR/server.js" ]; then
   alert "找不到服务文件：$DIR/server.js（项目文件夹可能被移动过，需要重新生成 App）"
   exit 1

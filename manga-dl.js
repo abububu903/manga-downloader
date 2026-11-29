@@ -25,7 +25,9 @@ async function fetchRes(url, referer, timeout = 30000, signal) {
 const fetchText = async (url, referer) => (await fetchRes(url, referer)).text();
 
 function sanitize(name) {
-  return (name || '').replace(/[\/\\:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'untitled';
+  let s = (name || '').replace(/[\/\\:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80);
+  s = s.replace(/^\.+/, '').replace(/\.+$/, ''); // 开头点会路径穿越/隐藏目录，结尾点 Windows 建目录会失败
+  return s.trim() || 'untitled';
 }
 
 // ---------------- cuimh.com 适配器 ----------------
@@ -111,13 +113,31 @@ const cuimh = {
 // ---------------- 无头 Chrome 渲染兜底 ----------------
 // JS 渲染的页面（静态 HTML 里没有图）借本机已装的 Chromium 系浏览器跑一遍脚本，拿渲染后的 DOM。
 // 走 CDP（WebSocket），仍然零 npm 依赖；Node 需 22+（全局 WebSocket）。
-const CHROME_PATHS = [
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-  '/Applications/Chromium.app/Contents/MacOS/Chromium',
-  '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
-];
-const findChrome = () => CHROME_PATHS.find(p => fs.existsSync(p)) || '';
+const CHROME_PATHS = {
+  darwin: [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+  ],
+  win32: ['PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'].flatMap(r => r ? [
+    r + '\\Google\\Chrome\\Application\\chrome.exe',
+    r + '\\Microsoft\\Edge\\Application\\msedge.exe',
+  ] : []),
+  linux: [
+    '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
+    '/usr/bin/microsoft-edge', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium',
+    '/usr/bin/brave-browser',
+  ],
+};
+const CHROME_NAMES = process.platform === 'win32'
+  ? ['chrome.exe', 'msedge.exe']
+  : ['google-chrome', 'google-chrome-stable', 'microsoft-edge', 'chromium', 'chromium-browser', 'brave-browser'];
+// 平台常见安装路径优先，查不到再扫 PATH（flatpak/snap/自装位置）
+const findChrome = () =>
+  (CHROME_PATHS[process.platform] || CHROME_PATHS.linux).find(p => p && fs.existsSync(p)) ||
+  CHROME_NAMES.flatMap(n => (process.env.PATH || '').split(path.delimiter).map(d => d && path.join(d, n)))
+    .find(p => p && fs.existsSync(p)) || '';
 
 function cdpConnect(wsUrl) {
   return new Promise((resolve, reject) => {
@@ -287,7 +307,8 @@ const THUMB_SIZE = /_\d{2,}x\d{2,}/; // _181x181 这类缩略尺寸标记
 const firstCandidate = v => (v || '').trim().split(',')[0].trim().split(/\s+/)[0]; // srcset 取第一个候选
 function absolutize(raw, base) {
   if (!raw || /^data:/i.test(raw)) return '';
-  try { const u = new URL(raw, base); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch { return ''; }
+  const fixed = raw.trim().replace(/&(?:amp|#0*38|#x0*26);/gi, '&'); // HTML 源码里的 &amp; 要还原
+  try { const u = new URL(fixed, base); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch { return ''; }
 }
 
 // 从 <img>/<a> 收集内容图：<img> 信任为图（允许无后缀），<a> 需图片后缀；过滤图标/头像/缩略
@@ -411,7 +432,8 @@ async function downloadChapter(ch, dir, opts) {
     while (queue.length) {
       if (opts.signal && opts.signal.aborted) return;
       const { url, i } = queue.shift();
-      const ext = path.extname(new URL(url).pathname) || '.jpg';
+      let ext = '.jpg';
+      try { const e = path.extname(new URL(url).pathname); if (/^\.[a-z0-9]{1,5}$/i.test(e)) ext = e.toLowerCase(); } catch {}
       const dest = path.join(dir, String(i + 1).padStart(3, '0') + ext);
       try {
         const r = await downloadImage(url, dest, ch.referer, opts.retries, opts.signal);
@@ -501,6 +523,7 @@ async function main() {
   if (adapter.isChapter(url)) {
     console.log('解析章节页…');
     const ch = await adapter.getChapter(url, opts);
+    ch.images = applyThumbFilter(ch.images, opts); // 专用适配器在入口处统一过滤
     if (ch.down) { console.error('该章节已下架，跳过'); process.exit(1); }
     if (!ch.images.length) { console.error('没有解析到图片，可能是 VIP 章节或站点改版'); process.exit(1); }
     const dir = path.join(opts.out, sanitize(ch.book), sanitize(ch.title));
@@ -528,6 +551,7 @@ async function main() {
     console.log(`[${i + 1}/${book.chapters.length}] ${c.title}`);
     try {
       const ch = await adapter.getChapter(new URL(c.url), opts);
+      ch.images = applyThumbFilter(ch.images, opts); // 专用适配器在入口处统一过滤
       if (ch.down || !ch.images.length) { console.log('  跳过（下架或 VIP 章节）'); failedChapters.push(c.title); continue; }
       let name = sanitize(ch.title);
       const n = (usedNames.get(name) || 0) + 1;

@@ -17,6 +17,7 @@ const DEFAULT_OUT = path.join(os.homedir(), 'Downloads', '漫画下载');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon' };
 
 function sendJson(res, code, obj) {
+  if (res.headersSent || res.writableEnded) return; // 响应已发出时再写会抛异常，把 handler 拖进二次错误
   const body = JSON.stringify(obj);
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(body);
@@ -79,7 +80,9 @@ setInterval(() => {
 
 function emit(job, event) {
   const line = `data: ${JSON.stringify(event)}\n\n`;
-  for (const client of job.clients) client.write(line);
+  for (const client of job.clients) {
+    try { client.write(line); } catch { job.clients.delete(client); }
+  }
 }
 function snapshot(job) {
   return {
@@ -170,6 +173,12 @@ async function runJob(job) {
 
 // ---------------- 路由 ----------------
 const server = http.createServer(async (req, res) => {
+  // 只接受本机域名访问：挡 DNS rebinding（外部域名解析到 127.0.0.1 后借浏览器读写本地文件）
+  const host = (req.headers.host || '').replace(/:\d+$/, '');
+  if (!/^(localhost|127\.0\.0\.1|::1|\[::1\])$/i.test(host)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('forbidden host');
+  }
   const u = new URL(req.url, `http://localhost:${PORT}`);
   const p = u.pathname;
   try {
@@ -286,6 +295,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/pick-folder' && req.method === 'POST') {
+      if (process.platform !== 'darwin') return sendJson(res, 501, { error: '仅 macOS 支持系统文件夹选择，可直接在输入框填路径' });
       execFile('osascript', ['-e', 'try', '-e', 'set f to choose folder with prompt "选择下载保存位置"', '-e', 'return POSIX path of f', '-e', 'on error', '-e', 'return ""', '-e', 'end try'],
         { timeout: 180000 }, (err, stdout) => {
           const dir = (stdout || '').trim();
@@ -295,6 +305,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/reveal' && req.method === 'POST') {
+      if (process.platform !== 'darwin') return sendJson(res, 501, { error: '仅 macOS 支持打开目录' });
       const { path: target } = await readBody(req);
       if (!target || !fs.existsSync(target)) return sendJson(res, 400, { error: '路径不存在' });
       const isDir = fs.statSync(target).isDirectory();
@@ -307,7 +318,10 @@ const server = http.createServer(async (req, res) => {
       if (!target || !/^https?:\/\//.test(target)) { res.writeHead(400); return res.end('bad url'); }
       try {
         const r = await engine.fetchRes(target, 'https://www.cuimh.com/', 20000);
+        const len = +r.headers.get('content-length') || 0;
+        if (len > 25e6) { res.writeHead(413); return res.end('cover too large'); } // 防超大响应吃光内存
         const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length > 25e6) { res.writeHead(413); return res.end('cover too large'); }
         res.writeHead(200, { 'Content-Type': r.headers.get('content-type') || 'image/jpeg', 'Cache-Control': 'max-age=86400' });
         return res.end(buf);
       } catch { res.writeHead(502); return res.end('cover fetch failed'); }
@@ -326,6 +340,9 @@ server.on('error', e => {
   else console.error('启动失败：' + errText(e));
   process.exit(1);
 });
+// 本地便民工具：意外异步错误记日志继续服务，不让一次异常带走整个后台
+process.on('unhandledRejection', e => console.error('[unhandledRejection]', errText(e)));
+process.on('uncaughtException', e => console.error('[uncaughtException]', errText(e)));
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`漫画下载器已启动：http://localhost:${PORT}`);
   console.log(`默认下载目录：${DEFAULT_OUT}`);

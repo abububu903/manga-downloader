@@ -14,6 +14,11 @@ if ! command -v node >/dev/null 2>&1; then
   read -r -p "按回车关闭…" _
   exit 1
 fi
+if ! node -e 'const v=process.versions.node.split(".").map(Number);process.exit(v[0]>20||(v[0]===20&&v[1]>=3)||(v[0]===18&&v[1]>=17)?0:1)' 2>/dev/null; then
+  echo "Node.js 版本过低（$(node -v)），需要 18.17+（解析 JS 渲染站点还需 22+）。请升级后再试。"
+  read -r -p "按回车关闭…" _
+  exit 1
+fi
 
 nohup node server.js > server.log 2>&1 &
 for i in $(seq 1 20); do
