@@ -16,7 +16,7 @@
 **2. 命令行**
 
 ```bash
-node manga-dl.js <章节或目录URL> [--list] [--cbz] [--out 目录] [--delay 毫秒] [--concurrency n]
+node manga-dl.js <章节或目录URL> [--list] [--cbz] [--out 目录] [--delay 毫秒] [--concurrency n] [--min-side px] [--no-drop-thumbs]
 ```
 
 支持断点续传：中断后重跑同一命令，已下载的图片自动跳过。
@@ -24,7 +24,10 @@ node manga-dl.js <章节或目录URL> [--list] [--cbz] [--out 目录] [--delay �
 ## 支持站点
 
 - `cuimh.com`：专用适配器，自动解密图片列表、识别整本目录、按话数排序
-- 其他网站：通用静态图廊兜底适配器，从 HTML 直接收集图片直链（不做站点专属解密）
+- 其他网站：通用图廊兜底适配器，从 HTML 直接收集图片直链（不做站点专属解密）
+  - 静态 HTML 里没有图的 JS 渲染页，会自动借本机 Chrome/Edge 无头渲染后再解析
+  - 页面底部有数字分页（`xxx.html/2`、`?page=2` 这类）时自动续采第 2、3… 页并去重合并
+  - 网页「下载配置 → 解析过滤」可剔除缩略图（默认开）、设置按链接尺寸线索过滤的最小像素；CLI 对应 `--no-drop-thumbs` / `--min-side`
 
 下载失败提示 `fetch failed` 多半是 DNS 污染，把系统 DNS 换成 `1.1.1.1` 或 `8.8.8.8` 再试。
 
