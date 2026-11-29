@@ -4,8 +4,9 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -107,6 +108,152 @@ const cuimh = {
   },
 };
 
+// ---------------- 无头 Chrome 渲染兜底 ----------------
+// JS 渲染的页面（静态 HTML 里没有图）借本机已装的 Chromium 系浏览器跑一遍脚本，拿渲染后的 DOM。
+// 走 CDP（WebSocket），仍然零 npm 依赖；Node 需 22+（全局 WebSocket）。
+const CHROME_PATHS = [
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+];
+const findChrome = () => CHROME_PATHS.find(p => fs.existsSync(p)) || '';
+
+function cdpConnect(wsUrl) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    const pending = new Map();
+    let seq = 0;
+    const connTimer = setTimeout(() => { try { ws.close(); } catch {} reject(new Error('CDP 连接超时')); }, 8000);
+    const finish = fn => (v) => { clearTimeout(connTimer); fn(v); };
+    ws.onopen = finish(() => resolve({
+      send(method, params = {}, sessionId, timeoutMs = 10000) {
+        return new Promise((res, rej) => {
+          const id = ++seq;
+          const timer = setTimeout(() => { pending.delete(id); rej(new Error(`CDP ${method} 超时`)); }, timeoutMs);
+          pending.set(id, { res: v => { clearTimeout(timer); res(v); }, rej: e => { clearTimeout(timer); rej(e); } });
+          ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
+        });
+      },
+      close: () => { try { ws.close(); } catch {} },
+    }));
+    ws.onerror = finish(() => reject(new Error('CDP 连接失败')));
+    ws.onclose = finish(() => reject(new Error('CDP 连接被关闭')));
+    ws.onmessage = ev => {
+      const m = JSON.parse(ev.data);
+      if (m.id && pending.has(m.id)) {
+        const { res, rej } = pending.get(m.id);
+        pending.delete(m.id);
+        m.error ? rej(new Error(m.error.message || 'CDP 调用失败')) : res(m.result);
+      }
+    };
+  });
+}
+
+// 一次启动 Chrome 渲染多个页面（分页相册共用实例，省冷启动）。返回数组，渲染失败的页为 null。
+async function renderPagesChrome(urls, budgetMs = 60000) {
+  const chrome = findChrome();
+  if (!chrome) throw new Error('本机未安装 Chrome/Edge 等浏览器，无法渲染 JS 页面');
+  if (typeof WebSocket === 'undefined') throw new Error('Node 版本过低（需 22+），无法驱动 Chrome 渲染');
+  const tmpd = fs.mkdtempSync(path.join(os.tmpdir(), 'manga-render-'));
+  const child = spawn(chrome, [
+    '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--mute-audio',
+    `--user-data-dir=${tmpd}`, '--remote-debugging-port=0', 'about:blank',
+  ], { stdio: 'ignore' });
+  let cdp;
+  try {
+    let port = 0, wsPath = '';
+    for (let t = 0; t < 10000 && !port; t += 200) {
+      if (child.exitCode !== null) throw new Error('Chrome 启动失败（退出码 ' + child.exitCode + '）');
+      try {
+        const lines = fs.readFileSync(path.join(tmpd, 'DevToolsActivePort'), 'utf8').split('\n');
+        port = +lines[0]; wsPath = (lines[1] || '').trim();
+      } catch {}
+      await sleep(200);
+    }
+    if (!port || !wsPath) throw new Error('Chrome 调试端口未就绪');
+    cdp = await cdpConnect(`ws://127.0.0.1:${port}${wsPath}`);
+    const out = [];
+    for (const u of urls) {
+      let html = null;
+      try {
+        // 浏览器级连接 + createTarget/attachToTarget，避免选到无关的空白标签
+        const { targetId } = await cdp.send('Target.createTarget', { url: u });
+        const expr = '(() => { const imgs = document.images.length;' +
+          ' return JSON.stringify({ n: imgs, html: imgs ? document.documentElement.outerHTML : "" }); })()';
+        const deadline = Date.now() + budgetMs;
+        while (Date.now() < deadline) {
+          await sleep(1500);
+          try {
+            // 每轮重新 attach：页面反爬重定向会跨进程导航，甩掉旧的 session
+            const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+            const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true }, sessionId, 8000);
+            const v = JSON.parse(r.result.value);
+            if (v.n > 0) { html = v.html; break; }
+          } catch {}
+        }
+        try { await cdp.send('Target.closeTarget', { targetId }); } catch {}
+      } catch {}
+      out.push(html);
+    }
+    return out;
+  } finally {
+    try { cdp && cdp.close(); } catch {}
+    try { child.kill('SIGKILL'); } catch {}
+    fs.rmSync(tmpd, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  }
+}
+
+async function renderWithChrome(url, budgetMs = 60000) {
+  const [html] = await renderPagesChrome([url], budgetMs);
+  if (!html) throw new Error('页面渲染后仍未出现图片');
+  return html;
+}
+
+// 识别同路径+页码的分页链接（/xxx.html/2、/xxx?page=2），按页码升序返回 [{n, href}]
+function findPages(html, baseUrl) {
+  let base; try { base = new URL(baseUrl); } catch { return []; }
+  const bp = base.pathname.replace(/\/+$/, '');
+  const map = new Map();
+  for (const m of html.matchAll(/<a\b[^>]*>/gi)) {
+    const href = parseAttrs(m[0]).href;
+    if (!href) continue;
+    let u; try { u = new URL(href, base); } catch { continue; }
+    if (u.origin !== base.origin) continue;
+    const p = u.pathname.replace(/\/+$/, '');
+    let n = null;
+    if (p.startsWith(bp + '/') && /^\d+$/.test(p.slice(bp.length + 1))) n = +p.slice(bp.length + 1);
+    else if (p === bp) { const q = u.searchParams.get('page') || u.searchParams.get('p'); if (q && /^\d+$/.test(q)) n = +q; }
+    if (n >= 2 && n <= 100 && !map.has(n)) map.set(n, u.href);
+  }
+  return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([n, href]) => ({ n, href }));
+}
+
+// ---------------- 缩略图过滤（设置面板可控） ----------------
+// 从图片链接读尺寸线索：w1300 / h1500 前缀、_850x1158 或 resize=850,1158 成对标记
+function urlSizeHints(u) {
+  let s; try { s = decodeURIComponent(u); } catch { s = u; }
+  const dims = [];
+  for (const m of s.matchAll(/(?:^|[^a-z0-9])(\d{2,4})[x×](\d{2,4})(?![a-z0-9])/gi)) dims.push(Math.min(+m[1], +m[2]));
+  for (const m of s.matchAll(/(?:^|[^0-9])(\d{2,4})\s*,\s*(\d{2,4})(?![0-9])/g)) dims.push(Math.min(+m[1], +m[2]));
+  for (const m of s.matchAll(/[?&/=_-][wh](\d{3,4})(?![a-z0-9])/gi)) dims.push(+m[1]);
+  return dims;
+}
+
+// dropThumbs（默认开）：剔除链接里带 resize=宽,高 缩放参数的图；
+// minSide：剔除链接尺寸线索小于该像素的图，0 = 不按尺寸过滤；链接没有尺寸线索的一律保留。
+function applyThumbFilter(images, opts) {
+  const o = { dropThumbs: true, minSide: 0, ...(opts || {}) };
+  const min = Math.max(0, +o.minSide || 0);
+  if (!o.dropThumbs && !min) return images;
+  return images.filter(u => {
+    let s; try { s = decodeURIComponent(u); } catch { s = u; }
+    if (o.dropThumbs && /[?&]resize=\d+/.test(s)) return false;
+    if (min) { const d = urlSizeHints(s); if (d.length && Math.min(...d) < min) return false; }
+    return true;
+  });
+}
+
 // ---------------- 通用静态图廊兜底适配器 ----------------
 // 不做站点专属解密，直接从 HTML 收集图片直链；放在 adapters 末尾，任何未专属支持的网站都走它。
 function parseAttrs(tag) {
@@ -186,19 +333,43 @@ const generic = {
   name: '通用图廊',
   match: () => true,
   isChapter: () => true, // 任意页面都当作一个图廊（一话）
-  async getChapter(url) {
-    const html = await fetchText(url.href, url.href);
+  async getChapter(url, opts) {
+    const pick = (h, b) => { const im = extractContentMap(h); return im.length ? im : collectImages(h, b); };
+    let html = await fetchText(url.href, url.href);
     // 优先用结构化正文图（权威、原图质量）；否则扫描 <img>/<a>
-    let images = extractContentMap(html);
-    if (!images.length) images = collectImages(html, url.href);
+    let images = pick(html, url.href);
+    let rendered = false;
+    if (!images.length) { // 静态 HTML 收不到图 → 大概率是 JS 渲染页，借本机 Chrome 跑一遍再收
+      html = await renderWithChrome(url.href);
+      images = pick(html, url.href);
+      rendered = true;
+    }
+    const pages = findPages(html, url.href);
+    if (pages.length) { // 页面带分页：按页码顺序续采第 2、3... 页，去重合并
+      const got = new Map();
+      const todo = [];
+      for (const pg of pages) {
+        if (!rendered) { // 静态页能拿到，分页也先试静态；拿不到再交给 Chrome
+          try { const h = await fetchText(pg.href, pg.href); const im = pick(h, pg.href); if (im.length) { got.set(pg.href, im); continue; } } catch {}
+        }
+        todo.push(pg.href);
+      }
+      if (todo.length) {
+        const htmls = await renderPagesChrome(todo); // 某页渲染失败只跳过，不影响已拿到的页
+        todo.forEach((href, i) => { if (htmls[i]) got.set(href, pick(htmls[i], href)); });
+      }
+      const seen = new Set(images);
+      for (const pg of pages) for (const u of (got.get(pg.href) || [])) if (!seen.has(u)) { seen.add(u); images.push(u); }
+    }
+    images = applyThumbFilter(images, opts);
     const titleTag = ((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '').replace(/\s+/g, ' ').trim();
     const book = metaContent(html, 'og:site_name') || url.hostname;
     const title = metaContent(html, 'og:title') || titleTag || url.hostname;
     const cover = metaContent(html, 'og:image') || images[0] || '';
     return { book, title, images, cover, referer: url.href, down: false };
   },
-  async getBook(url) {
-    const ch = await this.getChapter(url);
+  async getBook(url, opts) {
+    const ch = await this.getChapter(url, opts);
     return { book: ch.book, cover: ch.cover, chapters: [{ title: ch.title, url: url.href }] };
   },
 };
@@ -274,7 +445,7 @@ function packCbz(dir, title) {
 
 // ---------------- CLI ----------------
 function parseArgs(argv) {
-  const opts = { out: 'downloads', delay: 800, concurrency: 2, retries: 3, cbz: false, list: false };
+  const opts = { out: 'downloads', delay: 800, concurrency: 2, retries: 3, cbz: false, list: false, dropThumbs: true, minSide: 0 };
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -282,6 +453,8 @@ function parseArgs(argv) {
     else if (a === '--delay') opts.delay = Math.max(0, +argv[++i] || 0);
     else if (a === '--concurrency') opts.concurrency = Math.max(1, +argv[++i] || 1);
     else if (a === '--retries') opts.retries = Math.max(0, +argv[++i] || 0);
+    else if (a === '--no-drop-thumbs') opts.dropThumbs = false;
+    else if (a === '--min-side') opts.minSide = Math.max(0, +argv[++i] || 0);
     else if (a === '--cbz') opts.cbz = true;
     else if (a === '--list') opts.list = true;
     else if (a === '-h' || a === '--help') opts.help = true;
@@ -300,12 +473,15 @@ const HELP = `用法: node manga-dl.js <章节或目录URL> [选项]
   --retries <n>      失败重试次数 (默认 3)
   --cbz              每话打包成 .cbz (手机漫画App可直接读)
   --list             只列出目录页的章节清单，不下载
+  --no-drop-thumbs   保留缩略图（默认剔除链接带 resize= 参数的图）
+  --min-side <px>    剔除链接尺寸线索低于该像素的图 (默认 0 不过滤)
 
 示例:
   node manga-dl.js https://www.cuimh.com/417375-214949.html
   node manga-dl.js https://www.cuimh.com/wotianmingdafanpai --list
   node manga-dl.js https://www.cuimh.com/wotianmingdafanpai --cbz
-支持断点续传：中断后重跑同一命令，已下载的图片自动跳过。`
+支持断点续传：中断后重跑同一命令，已下载的图片自动跳过。
+JS 渲染的页面（静态 HTML 没有图）会自动借本机 Chrome/Edge 无头渲染后再解析；页面底部如有数字分页（/2、?page=2 等）会自动续采后续页。`
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
@@ -324,7 +500,7 @@ async function main() {
 
   if (adapter.isChapter(url)) {
     console.log('解析章节页…');
-    const ch = await adapter.getChapter(url);
+    const ch = await adapter.getChapter(url, opts);
     if (ch.down) { console.error('该章节已下架，跳过'); process.exit(1); }
     if (!ch.images.length) { console.error('没有解析到图片，可能是 VIP 章节或站点改版'); process.exit(1); }
     const dir = path.join(opts.out, sanitize(ch.book), sanitize(ch.title));
@@ -337,7 +513,7 @@ async function main() {
   }
 
   console.log('解析目录页…');
-  const book = await adapter.getBook(url);
+  const book = await adapter.getBook(url, opts);
   if (!book.chapters.length) { console.error('没有解析到章节链接'); process.exit(1); }
   if (opts.list) {
     console.log(`${book.book}：共 ${book.chapters.length} 章`);
@@ -351,7 +527,7 @@ async function main() {
     const c = book.chapters[i];
     console.log(`[${i + 1}/${book.chapters.length}] ${c.title}`);
     try {
-      const ch = await adapter.getChapter(new URL(c.url));
+      const ch = await adapter.getChapter(new URL(c.url), opts);
       if (ch.down || !ch.images.length) { console.log('  跳过（下架或 VIP 章节）'); failedChapters.push(c.title); continue; }
       let name = sanitize(ch.title);
       const n = (usedNames.get(name) || 0) + 1;
@@ -375,7 +551,7 @@ async function main() {
   if (failedChapters.length) console.log('失败清单:\n' + failedChapters.join('\n'));
 }
 
-module.exports = { adapters, downloadChapter, downloadImage, packCbz, sanitize, fetchRes, fetchText, sleep, UA };
+module.exports = { adapters, downloadChapter, downloadImage, packCbz, sanitize, fetchRes, fetchText, sleep, UA, renderWithChrome, renderPagesChrome, findChrome, findPages, collectImages, applyThumbFilter, urlSizeHints };
 
 if (require.main === module) {
   main().catch(e => { console.error('出错:', e.message); process.exit(1); });

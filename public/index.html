@@ -152,6 +152,11 @@
   .speed-cap{font-size:11px;color:var(--sub);margin-top:6px}
   .dir-field{display:flex;gap:10px}
   .dir-field input{flex:1;min-width:0;border:2px solid var(--ink);border-radius:999px;padding:10px 18px;font-size:13.5px;background:#fff}
+  .filter-box{display:flex;flex-direction:column;gap:10px}
+  .switch-row{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:700;cursor:pointer}
+  .switch-row input{width:18px;height:18px;accent-color:var(--accent);cursor:pointer}
+  .size-row{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:700}
+  .size-row input{width:92px;border:2px solid var(--ink);border-radius:999px;padding:7px 14px;font-family:var(--mono);font-size:13px;background:#fff}
 
   /* ---------- history ---------- */
   .hist{display:flex;flex-direction:column;max-height:60vh;overflow-y:auto}
@@ -293,6 +298,18 @@
           </div>
         </div>
       </div>
+      <div class="set-row">
+        <div class="set-label">解析过滤</div>
+        <div class="filter-box">
+          <label class="switch-row"><input type="checkbox" id="dropThumbs" checked>剔除缩略图（链接带 resize= 缩放参数的装饰图）</label>
+          <div class="size-row">
+            <label for="minSide">尺寸低于</label>
+            <input type="number" id="minSide" min="0" max="9999" step="100" value="0" inputmode="numeric">
+            <span>px 的图自动跳过</span>
+          </div>
+        </div>
+        <div class="speed-cap">按图片链接里的尺寸标记（w1300、_850x1158 这类）判断；链接没有尺寸信息的图不受影响；填 0 关闭尺寸过滤</div>
+      </div>
     </div>
   </div>
 </div>
@@ -348,13 +365,16 @@ function loadSettings(){
     $('#fmtImg').checked = s.images !== false;
     if(s.delay!=null) $('#delay').value = s.delay;
     if(s.conc) $('#concVal').textContent = s.conc;
+    $('#dropThumbs').checked = s.dropThumbs !== false;
+    $('#minSide').value = s.minSide || 0;
   }catch{}
   $('#delayVal').textContent = $('#delay').value + 'ms';
 }
 function saveSettings(){
   localStorage.setItem('manga-settings', JSON.stringify({
     outDir: $('#outDir').value, cbz: $('#fmtCbz').checked,
-    images: $('#fmtImg').checked, delay: +$('#delay').value, conc: +$('#concVal').textContent
+    images: $('#fmtImg').checked, delay: +$('#delay').value, conc: +$('#concVal').textContent,
+    dropThumbs: $('#dropThumbs').checked, minSide: +$('#minSide').value || 0
   }));
 }
 
@@ -367,7 +387,7 @@ async function parse(){
   const btn = $('#parseBtn');
   btn.disabled=true; btn.innerHTML='<span class="spin"></span> 解析中';
   try{
-    const data = await api('/api/parse', {url});
+    const data = await api('/api/parse', { url, dropThumbs: $('#dropThumbs').checked, minSide: +$('#minSide').value || 0 });
     if(!data.chapters || !data.chapters.length) throw new Error('这个页面没有解析到章节，可能是站点改版或需要登录');
     state.chapters = data.chapters;
     state.book = data.book;
@@ -472,7 +492,8 @@ async function start(){
   try{
     const {jobId} = await api('/api/download', {
       chapters, book:state.book, outDir, formats,
-      delay:+$('#delay').value, concurrency:+$('#concVal').textContent
+      delay:+$('#delay').value, concurrency:+$('#concVal').textContent,
+      dropThumbs:$('#dropThumbs').checked, minSide:+$('#minSide').value || 0
     });
     state.jobId=jobId; state.running=true;
     lockInputs(true);
@@ -647,7 +668,8 @@ $('#openOut').addEventListener('click',()=>{
 $('#delay').addEventListener('input',()=>{ $('#delayVal').textContent=$('#delay').value+'ms'; saveSettings(); });
 $('#concDown').addEventListener('click',()=>{ const v=Math.max(1,+$('#concVal').textContent-1); $('#concVal').textContent=v; saveSettings(); });
 $('#concUp').addEventListener('click',()=>{ const v=Math.min(8,+$('#concVal').textContent+1); $('#concVal').textContent=v; saveSettings(); });
-['#fmtCbz','#fmtImg','#outDir'].forEach(s=>$(s).addEventListener('change',saveSettings));
+['#fmtCbz','#fmtImg','#outDir','#dropThumbs'].forEach(s=>$(s).addEventListener('change',saveSettings));
+$('#minSide').addEventListener('input',saveSettings);
 
 /* ---------- 在线心跳：标签页全部关闭后服务自动退出 ---------- */
 const SID = (()=>{

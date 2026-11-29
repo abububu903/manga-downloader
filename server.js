@@ -103,7 +103,8 @@ async function runJob(job) {
       try {
         const cu = new URL(c.url);
         const ca = engine.adapters.find(a => a.match(cu)) || engine.adapters[0];
-        ch = await ca.getChapter(cu);
+        ch = await ca.getChapter(cu, job.opts);
+        ch.images = engine.applyThumbFilter(ch.images, job.opts); // 兜底适配器内部已过滤，这里覆盖专用适配器（幂等）
       } catch (e) {
         job.results.push({ title: c.title, status: 'error', error: errText(e) });
         job.fail++;
@@ -189,7 +190,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/parse' && req.method === 'POST') {
-      const { url } = await readBody(req);
+      const body = await readBody(req);
+      const url = body.url;
+      const opts = { dropThumbs: body.dropThumbs !== false, minSide: Math.max(0, +body.minSide || 0) };
       if (typeof url !== 'string' || !url.trim()) return sendJson(res, 400, { error: '请先粘贴漫画链接' });
       let parsed;
       try { parsed = new URL(url.startsWith('http') ? url : 'https://' + url); }
@@ -198,10 +201,11 @@ const server = http.createServer(async (req, res) => {
       if (!adapter) return sendJson(res, 400, { error: `暂不支持该网站：${parsed.hostname}（目前支持 ${engine.adapters.map(a => a.name).join('、')}）` });
       parsed = adapter.normalize ? adapter.normalize(parsed) : parsed;
       if (adapter.isChapter(parsed)) {
-        const ch = await adapter.getChapter(parsed);
+        const ch = await adapter.getChapter(parsed, opts);
+        ch.images = engine.applyThumbFilter(ch.images, opts); // 兜底适配器内部已过滤，这里覆盖专用适配器（幂等）
         return sendJson(res, 200, { type: 'chapter', book: ch.book, cover: ch.cover, chapters: [{ title: ch.title, url: parsed.href, images: ch.images.length }] });
       }
-      const book = await adapter.getBook(parsed);
+      const book = await adapter.getBook(parsed, opts);
       return sendJson(res, 200, { type: 'book', book: book.book, cover: book.cover, chapters: book.chapters });
     }
 
@@ -212,9 +216,10 @@ const server = http.createServer(async (req, res) => {
       if (!Array.isArray(chapters) || !chapters.length) return sendJson(res, 400, { error: '没有选择章节' });
       const outDir = expandHome(typeof body.outDir === 'string' ? body.outDir : '');
       const formats = { cbz: !!body.formats?.cbz, images: body.formats?.images !== false };
+      const out = { dropThumbs: body.dropThumbs !== false, minSide: Math.max(0, +body.minSide || 0) };
       const job = {
         id: 'job-' + Date.now().toString(36), status: 'running', book: body.book || '漫画',
-        outDir, formats, delay: Math.max(0, +body.delay || 800), concurrency: Math.max(1, +body.concurrency || 2),
+        outDir, formats, opts: out, delay: Math.max(0, +body.delay || 800), concurrency: Math.max(1, +body.concurrency || 2),
         chapters, total: chapters.length, currentIndex: 0, current: null, results: [], ok: 0, fail: 0,
         controller: new AbortController(), clients: new Set(), startedAt: Date.now(),
       };
