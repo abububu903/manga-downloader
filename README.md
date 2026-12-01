@@ -1,6 +1,6 @@
 # 漫画下载器
 
-个人离线漫画下载工具：粘贴一个章节页或目录页链接 → 在网页里勾选章节 → 下载到本地，可选打包成 `.cbz`（手机漫画 App 可直接读）。零第三方依赖，只需要 Node.js 18.17+（内置 fetch；解析需 JS 渲染的站点还要求 Node 22+ 且本机装有 Chrome/Edge/Chromium/Brave）。
+个人离线漫画下载工具：粘贴一个章节页或目录页链接 → 在网页里勾选章节 → 下载到本地，可选打包成 `.cbz`（手机漫画 App 可直接读）或 `.epub`（固定版式，电子书 App 可读）。零第三方依赖，只需要 Node.js 18.17+（内置 fetch；解析需 JS 渲染的站点还要求 Node 22+ 且本机装有 Chrome/Edge/Chromium/Brave）。
 
 > 仅供个人备份自己有权阅读的内容，请勿用于传播盗版。
 
@@ -16,7 +16,7 @@
 **2. 命令行**
 
 ```bash
-node manga-dl.js <章节或目录URL> [--list] [--cbz] [--out 目录] [--delay 毫秒] [--concurrency n] [--min-side px] [--no-drop-thumbs]
+node manga-dl.js <章节或目录URL> [--list] [--cbz] [--epub] [--out 目录] [--delay 毫秒] [--concurrency n] [--min-side px] [--no-drop-thumbs]
 ```
 
 支持断点续传：中断后重跑同一命令，已下载的图片自动跳过。
@@ -45,7 +45,8 @@ node manga-dl.js <章节或目录URL> [--list] [--cbz] [--out 目录] [--delay �
 ## 已知边界
 
 - 下载引擎跨平台（Windows/Linux 可 `node server.js` 或 CLI 使用）；`漫画下载器.app`、选择文件夹、打开目录按钮依赖 macOS 原生命令，其他系统会提示不支持
-- cbz 打包依赖系统 `zip` 命令（macOS/Linux 自带，Windows 通常没有；失败会提示，散图照常保存）
+- cbz / epub 打包依赖系统 `zip` 命令（macOS/Linux 自带，Windows 通常没有；失败会提示，散图照常保存）
+- 网页里取消勾选「保留散图」时，打包成功后会删除该话的散图目录（重下会重新获取）
 - 仅测试 macOS，其他系统欢迎反馈
 - VIP / 已下架章节会被跳过；站点改版可能导致解析失败
 - 本地服务只监听 127.0.0.1，且校验 Host 头，仅本机页面可用
