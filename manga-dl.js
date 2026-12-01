@@ -465,9 +465,119 @@ function packCbz(dir, title) {
   return cbz;
 }
 
+// ---------------- EPUB 打包 ----------------
+// 零依赖生成 EPUB3 固定版式漫画（Apple Books / Kobo / 各类电子书 App 可读）。
+// 图片宽高直接从文件头解析（PNG/JPEG/GIF/WebP），用于每页 viewport。
+const EPUB_MT = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.bmp': 'image/bmp', '.avif': 'image/avif' };
+const xmlEsc = s => String(s).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
+
+function getImageSize(file) {
+  try {
+    const head = Buffer.alloc(30);
+    let fd;
+    try { fd = fs.openSync(file, 'r'); fs.readSync(fd, head, 0, 30, 0); } finally { if (fd !== undefined) fs.closeSync(fd); }
+    if (head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { w: head.readUInt32BE(16), h: head.readUInt32BE(20) };
+    if (head.subarray(0, 4).toString('latin1') === 'GIF8') return { w: head.readUInt16LE(6), h: head.readUInt16LE(8) };
+    const webp = head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP';
+    if (!head.subarray(0, 2).equals(Buffer.from([0xff, 0xd8])) && !webp) return null;
+    const data = fs.readFileSync(file);
+    if (webp) {
+      const tag = data.subarray(12, 16).toString('latin1');
+      if (tag === 'VP8X') return { w: 1 + data.readUIntLE(24, 3), h: 1 + data.readUIntLE(27, 3) };
+      if (tag === 'VP8L') { const b = data.readUInt32LE(21); return { w: (b & 0x3fff) + 1, h: ((b >> 14) & 0x3fff) + 1 }; }
+      if (tag === 'VP8 ') { const i = data.indexOf(Buffer.from([0x9d, 0x01, 0x2a])); if (i > 0) return { w: data.readUInt16LE(i + 3) & 0x3fff, h: data.readUInt16LE(i + 5) & 0x3fff }; }
+      return null;
+    }
+    for (let i = 2; i < data.length - 9; ) {
+      if (data[i] !== 0xff) { i++; continue; }
+      const m = data[i + 1];
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: data.readUInt16BE(i + 7), h: data.readUInt16BE(i + 5) };
+      if (m === 0x01 || (m >= 0xd0 && m <= 0xd9)) { i += 2; continue; }
+      i += 2 + data.readUInt16BE(i + 2);
+    }
+    return null;
+  } catch { return null; }
+}
+
+function packEpub(dir, title, meta = {}) {
+  const files = fs.readdirSync(dir).filter(f => !f.startsWith('.') && !f.endsWith('.part') && EPUB_MT[path.extname(f).toLowerCase()]).sort();
+  if (!files.length) return null;
+  const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'manga-epub-'));
+  try {
+    fs.mkdirSync(path.join(staging, 'META-INF'));
+    fs.mkdirSync(path.join(staging, 'OEBPS', 'images'), { recursive: true });
+    fs.mkdirSync(path.join(staging, 'OEBPS', 'pages'), { recursive: true });
+    fs.writeFileSync(path.join(staging, 'mimetype'), 'application/epub+zip');
+    fs.writeFileSync(path.join(staging, 'META-INF', 'container.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
+    fs.writeFileSync(path.join(staging, 'OEBPS', 'style.css'), '@page{margin:0;padding:0}html,body{margin:0;padding:0;width:100%;height:100%;background:#000}body{display:flex;align-items:center;justify-content:center}img{max-width:100%;max-height:100%;object-fit:contain}');
+    const pad = n => String(n).padStart(4, '0');
+    const pages = files.map((f, i) => {
+      const n = i + 1;
+      const mt = EPUB_MT[path.extname(f).toLowerCase()];
+      const size = getImageSize(path.join(dir, f)) || { w: 800, h: 1280 };
+      fs.copyFileSync(path.join(dir, f), path.join(staging, 'OEBPS', 'images', f));
+      fs.writeFileSync(path.join(staging, 'OEBPS', 'pages', `p${pad(n)}.xhtml`), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="zh">
+<head><title>${n}</title><meta charset="utf-8"/><meta name="viewport" content="width=${size.w}, height=${size.h}"/><link rel="stylesheet" type="text/css" href="../style.css"/></head>
+<body><img src="../images/${encodeURI(f)}" alt="${n}"/></body>
+</html>`);
+      return { f, n, mt };
+    });
+    const id = crypto.randomUUID();
+    const modified = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    fs.writeFileSync(path.join(staging, 'OEBPS', 'content.opf'), `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bid" xml:lang="zh-CN">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="bid">urn:uuid:${id}</dc:identifier>
+    <dc:title>${xmlEsc(title)}</dc:title>
+    <dc:creator>${xmlEsc(meta.book || title)}</dc:creator>
+    <dc:language>zh-CN</dc:language>
+    <dc:date>${modified.slice(0, 10)}</dc:date>
+    <meta property="rendition:layout">pre-paginated</meta>
+    <meta property="rendition:orientation">auto</meta>
+    <meta property="rendition:spread">auto</meta>
+    <meta property="dcterms:modified">${modified}</meta>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="css" href="style.css" media-type="text/css"/>
+${pages.map(p => `    <item id="img${p.n}" href="images/${encodeURI(p.f)}" media-type="${p.mt}" properties="page-image"/>
+    <item id="pg${p.n}" href="pages/p${pad(p.n)}.xhtml" media-type="application/xhtml+xml"/>`).join('\n')}
+  </manifest>
+  <spine toc="ncx">
+${pages.map(p => `    <itemref idref="pg${p.n}"/>`).join('\n')}
+  </spine>
+</package>`);
+    fs.writeFileSync(path.join(staging, 'OEBPS', 'nav.xhtml'), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="zh">
+<head><title>${xmlEsc(title)}</title><meta charset="utf-8"/></head>
+<body><nav epub:type="toc"><h1>${xmlEsc(title)}</h1><ol>
+${pages.map(p => `<li><a href="pages/p${pad(p.n)}.xhtml">${p.n}</a></li>`).join('\n')}
+</ol></nav></body></html>`);
+    fs.writeFileSync(path.join(staging, 'OEBPS', 'toc.ncx'), `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head><meta name="dtb:uid" content="urn:uuid:${id}"/><meta name="dtb:depth" content="1"/><meta name="dtb:totalPageCount" content="0"/><meta name="dtb:maxPageNumber" content="0"/></head>
+  <docTitle><text>${xmlEsc(title)}</text></docTitle>
+  <navMap>
+${pages.map(p => `    <navPoint id="np${p.n}" playOrder="${p.n}"><navLabel><text>${p.n}</text></navLabel><content src="pages/p${pad(p.n)}.xhtml"/></navPoint>`).join('\n')}
+  </navMap>
+</ncx>`);
+    const epub = path.join(path.dirname(dir), sanitize(title) + '.epub');
+    try { fs.unlinkSync(epub); } catch {} // 重新打包时避免 zip 追加出旧条目
+    execFileSync('zip', ['-q', '-X', '-0', epub, 'mimetype'], { cwd: staging });
+    execFileSync('zip', ['-q', '-X', '-r', '-9', epub, 'META-INF', 'OEBPS'], { cwd: staging });
+    return epub;
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+
 // ---------------- CLI ----------------
 function parseArgs(argv) {
-  const opts = { out: 'downloads', delay: 800, concurrency: 2, retries: 3, cbz: false, list: false, dropThumbs: true, minSide: 0 };
+  const opts = { out: 'downloads', delay: 800, concurrency: 2, retries: 3, cbz: false, epub: false, list: false, dropThumbs: true, minSide: 0 };
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -478,6 +588,7 @@ function parseArgs(argv) {
     else if (a === '--no-drop-thumbs') opts.dropThumbs = false;
     else if (a === '--min-side') opts.minSide = Math.max(0, +argv[++i] || 0);
     else if (a === '--cbz') opts.cbz = true;
+    else if (a === '--epub') opts.epub = true;
     else if (a === '--list') opts.list = true;
     else if (a === '-h' || a === '--help') opts.help = true;
     else positional.push(a);
@@ -494,6 +605,7 @@ const HELP = `用法: node manga-dl.js <章节或目录URL> [选项]
   --concurrency <n>  同时下载几张 (默认 2)
   --retries <n>      失败重试次数 (默认 3)
   --cbz              每话打包成 .cbz (手机漫画App可直接读)
+  --epub             每话打包成 .epub (固定版式，电子书App可读)
   --list             只列出目录页的章节清单，不下载
   --no-drop-thumbs   保留缩略图（默认剔除链接带 resize= 参数的图）
   --min-side <px>    剔除链接尺寸线索低于该像素的图 (默认 0 不过滤)
@@ -515,9 +627,9 @@ async function main() {
   if (!adapter) { console.error(`暂不支持该网站: ${url.hostname}\n目前支持: ${adapters.map(a => a.name).join(', ')}`); process.exit(1); }
   url = adapter.normalize ? adapter.normalize(url) : url;
 
-  if (opts.cbz) {
+  if (opts.cbz || opts.epub) {
     try { execFileSync('which', ['zip'], { stdio: 'pipe' }); }
-    catch { console.error('系统里没有 zip 命令，无法打包 cbz'); process.exit(1); }
+    catch { console.error('系统里没有 zip 命令，无法打包'); process.exit(1); }
   }
 
   if (adapter.isChapter(url)) {
@@ -532,6 +644,7 @@ async function main() {
     console.log(`完成：新下载 ${r.ok}，跳过 ${r.skip}，失败 ${r.fail}`);
     if (r.failed && r.failed.length) console.log('失败清单:', JSON.stringify(r.failed, null, 2));
     if (opts.cbz && r.fail === 0) console.log('打包:', packCbz(dir, ch.title));
+    if (opts.epub && r.fail === 0) console.log('打包:', packEpub(dir, ch.title, { book: ch.book }));
     process.exit(r.fail ? 1 : 0);
   }
 
@@ -564,6 +677,7 @@ async function main() {
       else {
         done++;
         if (opts.cbz) packCbz(dir, c.title);
+        if (opts.epub) packEpub(dir, c.title, { book: book.book });
       }
     } catch (e) {
       console.log(`  出错：${e.message}`);
@@ -575,7 +689,7 @@ async function main() {
   if (failedChapters.length) console.log('失败清单:\n' + failedChapters.join('\n'));
 }
 
-module.exports = { adapters, downloadChapter, downloadImage, packCbz, sanitize, fetchRes, fetchText, sleep, UA, renderWithChrome, renderPagesChrome, findChrome, findPages, collectImages, applyThumbFilter, urlSizeHints };
+module.exports = { adapters, downloadChapter, downloadImage, packCbz, packEpub, getImageSize, sanitize, fetchRes, fetchText, sleep, UA, renderWithChrome, renderPagesChrome, findChrome, findPages, collectImages, applyThumbFilter, urlSizeHints };
 
 if (require.main === module) {
   main().catch(e => { console.error('出错:', e.message); process.exit(1); });

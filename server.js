@@ -142,8 +142,13 @@ async function runJob(job) {
         emit(job, { type: 'packing', index: i, title: ch.title });
         try {
           if (formats.cbz) item.cbz = engine.packCbz(dir, ch.title);
-        } catch (e) {
-          item.packError = e.message;
+        } catch (e) { item.packError = e.message; }
+        try {
+          if (formats.epub) item.epub = engine.packEpub(dir, ch.title, { book });
+        } catch (e) { item.packError = (item.packError ? item.packError + '；' : '') + e.message; }
+        // 取消勾选「保留散图」：至少一个压缩包打包成功后，删除散图目录（含 .complete，重下时会重新获取）
+        if (!formats.images && (item.cbz || item.epub)) {
+          try { fs.rmSync(dir, { recursive: true, force: true }); item.dir = null; } catch (e) { item.packError = (item.packError ? item.packError + '；' : '') + '清理散图失败：' + e.message; }
         }
       }
       job.results.push(item);
@@ -163,7 +168,7 @@ async function runJob(job) {
     hist.push({
       id: job.id, book, outDir, formats, chapterCount: chapters.length, ok: job.ok, fail: job.fail,
       status: job.status, finishedAt: job.finishedAt,
-      items: job.results.filter(r => r.dir).map(r => ({ title: r.title, dir: r.dir, cbz: r.cbz, status: r.status })),
+      items: job.results.filter(r => r.dir || r.cbz || r.epub).map(r => ({ title: r.title, dir: r.dir, cbz: r.cbz, epub: r.epub, status: r.status })),
     });
     saveHistory(hist);
   } catch (e) {
@@ -224,7 +229,7 @@ const server = http.createServer(async (req, res) => {
       const chapters = body.chapters;
       if (!Array.isArray(chapters) || !chapters.length) return sendJson(res, 400, { error: '没有选择章节' });
       const outDir = expandHome(typeof body.outDir === 'string' ? body.outDir : '');
-      const formats = { cbz: !!body.formats?.cbz, images: body.formats?.images !== false };
+      const formats = { cbz: !!body.formats?.cbz, epub: !!body.formats?.epub, images: body.formats?.images !== false };
       const out = { dropThumbs: body.dropThumbs !== false, minSide: Math.max(0, +body.minSide || 0) };
       const job = {
         id: 'job-' + Date.now().toString(36), status: 'running', book: body.book || '漫画',

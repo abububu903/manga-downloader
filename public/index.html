@@ -273,6 +273,9 @@
           <span class="fmt"><input type="checkbox" id="fmtCbz"><label for="fmtCbz">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>
             CBZ <span class="tag">手机漫画App</span></label></span>
+          <span class="fmt"><input type="checkbox" id="fmtEpub"><label for="fmtEpub">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            EPUB <span class="tag">电子书App</span></label></span>
           <span class="fmt"><input type="checkbox" id="fmtImg" checked><label for="fmtImg">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
             保留散图</label></span>
@@ -362,6 +365,7 @@ function loadSettings(){
     const s = JSON.parse(localStorage.getItem('manga-settings')||'{}');
     if(s.outDir) $('#outDir').value = s.outDir;
     $('#fmtCbz').checked = !!s.cbz;
+    $('#fmtEpub').checked = !!s.epub;
     $('#fmtImg').checked = s.images !== false;
     if(s.delay!=null) $('#delay').value = s.delay;
     if(s.conc) $('#concVal').textContent = s.conc;
@@ -372,7 +376,7 @@ function loadSettings(){
 }
 function saveSettings(){
   localStorage.setItem('manga-settings', JSON.stringify({
-    outDir: $('#outDir').value, cbz: $('#fmtCbz').checked,
+    outDir: $('#outDir').value, cbz: $('#fmtCbz').checked, epub: $('#fmtEpub').checked,
     images: $('#fmtImg').checked, delay: +$('#delay').value, conc: +$('#concVal').textContent,
     dropThumbs: $('#dropThumbs').checked, minSide: +$('#minSide').value || 0
   }));
@@ -483,8 +487,8 @@ async function start(){
   if(state.running || !state.selected.size) return;
   saveSettings();
   const chapters = [...state.selected].sort((a,b)=>a-b).map(i=>state.chapters[i]);
-  const formats = { cbz:$('#fmtCbz').checked, images:$('#fmtImg').checked };
-  if(!formats.cbz && !formats.images){ toast('至少选一种输出格式','err'); return; }
+  const formats = { cbz:$('#fmtCbz').checked, epub:$('#fmtEpub').checked, images:$('#fmtImg').checked };
+  if(!formats.cbz && !formats.epub && !formats.images){ toast('至少选一种输出格式','err'); return; }
   const outDir = $('#outDir').value.trim();
   if(!outDir){ toast('请填写保存位置','err'); return; }
   const btn=$('#startBtn');
@@ -564,7 +568,7 @@ function handleEvent(e){
     }
     case 'chapter-done':
       markRow(e.index, e.status, e.error);
-      if(e.packError) toast('CBZ 打包失败：'+e.packError,'err');
+      if(e.packError) toast('打包失败：'+e.packError,'err');
       break;
     case 'done':
       finish(e);
@@ -602,7 +606,7 @@ async function loadHistory(){
       el.className='hist-item';
       const st = h.status==='done'?'<span class="st-ok">完成</span>':h.status==='cancelled'?'<span class="st-cancel">已取消</span>':'<span class="st-fail">出错</span>';
       const time=new Date(h.finishedAt).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
-      const types=[h.formats?.cbz?'CBZ':null,h.formats?.images?'散图':null].filter(Boolean).join(' · ');
+      const types=[h.formats?.cbz?'CBZ':null,h.formats?.epub?'EPUB':null,h.formats?.images?'散图':null].filter(Boolean).join(' · ');
       el.innerHTML='<div class="hist-top"><span class="bk"></span>'
         +'<button class="h-del" aria-label="删除记录">'+TRASH_SVG+'</button>'
         +'<button class="btn btn-sm h-open">打开文件夹</button></div>'
